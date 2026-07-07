@@ -1,0 +1,16 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "fabric-hello"
+version = "0.1.0"
+description = "Hello World PySpark job packaged as a wheel for Fabric Livy deployment"
+requires-python = ">=3.9"
+# NOTE: pyspark is provided by the Fabric Spark runtime, so it is intentionally
+# NOT listed as a runtime dependency. A wheel does not bundle its dependencies
+# anyway; use a Fabric Environment or a bundled wheelhouse for real deps.
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
