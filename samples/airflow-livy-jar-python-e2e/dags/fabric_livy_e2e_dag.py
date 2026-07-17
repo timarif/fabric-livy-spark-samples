@@ -1,4 +1,4 @@
-"""End-to-end Python and JVM JAR Fabric Livy batch validation DAG."""
+"""End-to-end Fabric Livy session, Python batch, and JVM JAR validation DAG."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from airflow.operators.python import PythonOperator
 from airflow.providers.microsoft.fabric.hooks.connection import rest_connection
 from airflow.providers.microsoft.fabric.operators.run_item import (
     MSFabricLivyBatchOperator,
+    MSFabricLivySessionOperator,
 )
 
 
@@ -24,7 +25,11 @@ ROOT = Path(
 )
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from e2e_helpers import stage_for_run, validate_output  # noqa: E402
+from e2e_helpers import (  # noqa: E402
+    stage_for_run,
+    validate_output,
+    validate_session_output,
+)
 
 
 def configured(name: str) -> str:
@@ -48,6 +53,27 @@ DYNAMIC_ALLOCATION = {
     "spark.dynamicAllocation.initialExecutors": "2",
 }
 
+SESSION_CODE = """
+import json
+from pyspark.sql import functions as F
+
+row = (
+    spark.range(0, 1000000, 1, 8)
+    .agg(
+        F.count("*").alias("record_count"),
+        F.sum("id").alias("id_sum"),
+    )
+    .first()
+)
+result = {
+    "app": "session",
+    "status": "SUCCESS",
+    "record_count": int(row["record_count"]),
+    "id_sum": int(row["id_sum"]),
+}
+print("FABRIC_LIVY_SESSION_RESULT=" + json.dumps(result, sort_keys=True))
+""".strip()
+
 
 def stage_task(**context):
     return stage_for_run(
@@ -67,6 +93,14 @@ def validate_task(kind: str, **context):
         workspace_id=WORKSPACE_ID,
         lakehouse_id=LAKEHOUSE_ID,
     )
+
+
+def validate_session_task(**context):
+    output = context["ti"].xcom_pull(
+        task_ids="run_livy_session",
+        key="output",
+    )
+    return validate_session_output(output)
 
 
 def summarize_task(**context):
@@ -91,6 +125,17 @@ def summarize_task(**context):
             ),
             "validation": ti.xcom_pull(task_ids="validate_java_output"),
         },
+        "session": {
+            "session_id": ti.xcom_pull(
+                task_ids="run_livy_session",
+                key="run_id",
+            ),
+            "state": ti.xcom_pull(
+                task_ids="run_livy_session",
+                key="run_status",
+            ),
+            "validation": ti.xcom_pull(task_ids="validate_session_output"),
+        },
     }
     print("FABRIC_LIVY_E2E_RESULT=" + json.dumps(result, sort_keys=True))
     return result
@@ -98,7 +143,7 @@ def summarize_task(**context):
 
 with DAG(
     dag_id="fabric_livy_jar_python_e2e",
-    description="Stages and validates Python and Java main-JAR Fabric Livy batches",
+    description="Validates Fabric Livy session, Python, and Java main-JAR runs",
     start_date=datetime(2024, 1, 1),
     schedule=None,
     catchup=False,
@@ -146,6 +191,21 @@ with DAG(
         deferrable=False,
     )
 
+    run_livy_session = MSFabricLivySessionOperator(
+        task_id="run_livy_session",
+        fabric_conn_id=FABRIC_CONN_ID,
+        workspace_id=WORKSPACE_ID,
+        lakehouse_id=LAKEHOUSE_ID,
+        code=SESSION_CODE,
+        num_executors=2,
+        conf={"spark.dynamicAllocation.enabled": "false"},
+        name="fabric-livy-e2e-session",
+        session_timeout=60 * 15,
+        timeout=60 * 15,
+        check_interval=15,
+        delete_session_on_finish=True,
+    )
+
     validate_python_output = PythonOperator(
         task_id="validate_python_output",
         python_callable=validate_task,
@@ -156,6 +216,10 @@ with DAG(
         python_callable=validate_task,
         op_kwargs={"kind": "java"},
     )
+    validate_session_output_task = PythonOperator(
+        task_id="validate_session_output",
+        python_callable=validate_session_task,
+    )
     summarize_results = PythonOperator(
         task_id="summarize_results",
         python_callable=summarize_task,
@@ -164,4 +228,9 @@ with DAG(
     stage_artifacts >> [run_python_batch, run_java_jar_batch]
     run_python_batch >> validate_python_output
     run_java_jar_batch >> validate_java_output
-    [validate_python_output, validate_java_output] >> summarize_results
+    run_livy_session >> validate_session_output_task
+    [
+        validate_python_output,
+        validate_java_output,
+        validate_session_output_task,
+    ] >> summarize_results

@@ -19,8 +19,10 @@ def test_dag_contains_expected_tasks(dag: DAG) -> None:
         "stage_artifacts",
         "run_python_batch",
         "run_java_jar_batch",
+        "run_livy_session",
         "validate_python_output",
         "validate_java_output",
+        "validate_session_output",
         "summarize_results",
     }
 
@@ -36,9 +38,13 @@ def test_dag_wires_independent_batch_branches(dag: DAG) -> None:
     assert dag.get_task("run_java_jar_batch").downstream_task_ids == {
         "validate_java_output"
     }
+    assert dag.get_task("run_livy_session").downstream_task_ids == {
+        "validate_session_output"
+    }
     assert dag.get_task("summarize_results").upstream_task_ids == {
         "validate_python_output",
         "validate_java_output",
+        "validate_session_output",
     }
 
 
@@ -56,6 +62,17 @@ def test_java_batch_uses_main_jar_entrypoint(dag: DAG) -> None:
 
     assert body["className"] == "com.microsoft.fabric.e2e.FabricLivyJarApp"
     assert body["file"].endswith("['jar_abfss'] }}")
+
+
+def test_session_uses_static_executors_and_inline_code(dag: DAG) -> None:
+    task = dag.get_task("run_livy_session")
+    body = task.build_session_body()
+
+    assert body["numExecutors"] == 2
+    assert body["conf"] == {"spark.dynamicAllocation.enabled": "false"}
+    assert "file" not in body
+    assert "FABRIC_LIVY_SESSION_RESULT=" in task.code
+    assert task.delete_session_on_finish is True
 
 
 @pytest.mark.parametrize(

@@ -38,7 +38,7 @@ fabric-livy-spark-samples/
 │   ├── batch_wheel.py           # 4. batch that installs a WHEEL (pyFiles)
 │   ├── session_jar.py           # 5. load a JAR from the Lakehouse (jars)
 │   └── airflow-livy-jar-python-e2e/
-│       └── README.md            # 6. Airflow E2E: Python + Java JAR batches
+│       └── README.md            # 6. Airflow E2E: session + Python/JAR batches
 ├── airflow/
 │   └── dags/
 │       ├── fabric_livy_operator.py   # FabricLivyOperator (token + GUID polling)
@@ -149,13 +149,14 @@ PySpark. **Two Fabric-specific requirements** (both cost us real time):
 
 ---
 
-### 6 — Airflow E2E: Python and Java JAR batches
+### 6 — Airflow E2E: session, Python, and Java JAR
 
 [`samples/airflow-livy-jar-python-e2e/`](samples/airflow-livy-jar-python-e2e/)
 contains a complete Airflow E2E harness using the Fabric provider's
-`MSFabricLivyBatchOperator`. It builds a Java 11 executable JAR, stages both the
-JAR and a PySpark application in OneLake, runs two Lakehouse-scoped Livy
-batches, and validates deterministic JSON output.
+`MSFabricLivySessionOperator` and `MSFabricLivyBatchOperator`. It runs inline
+PySpark in an interactive session, builds a Java 11 executable JAR, stages both
+batch applications in OneLake, and validates deterministic output from all
+three workloads.
 
 The sample includes its own README, PowerShell/WSL runner, OneLake staging
 helpers, DAG, applications, and pytest suite.

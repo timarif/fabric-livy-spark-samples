@@ -19,6 +19,7 @@ STORAGE_RESOURCE = "https://storage.azure.com"
 EXPECTED_COUNT = 1_000_000
 EXPECTED_SUM = 499_999_500_000
 REQUEST_TIMEOUT = 120
+SESSION_RESULT_PREFIX = "FABRIC_LIVY_SESSION_RESULT="
 
 
 def require_value(value: str | None, name: str) -> str:
@@ -213,6 +214,42 @@ def run_key_from_id(run_id: str) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "-", run_id).strip("-").lower()
     digest = hashlib.sha256(run_id.encode("utf-8")).hexdigest()[:10]
     return f"{cleaned[:70]}-{digest}"
+
+
+def validate_session_output(output: str) -> dict[str, Any]:
+    for line in (output or "").splitlines():
+        marker_index = line.find(SESSION_RESULT_PREFIX)
+        if marker_index < 0:
+            continue
+        candidate = line[marker_index + len(SESSION_RESULT_PREFIX) :].strip()
+        try:
+            row, _end = json.JSONDecoder().raw_decode(candidate)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"Invalid session result JSON in output: {line}"
+            ) from exc
+        break
+    else:
+        raise RuntimeError(
+            f"Session output did not contain {SESSION_RESULT_PREFIX!r}: {output!r}"
+        )
+
+    expected = {
+        "app": "session",
+        "status": "SUCCESS",
+        "record_count": EXPECTED_COUNT,
+        "id_sum": EXPECTED_SUM,
+    }
+    if row != expected:
+        raise RuntimeError(f"Unexpected session result: {row}; expected {expected}")
+
+    result = {
+        "validated": True,
+        "kind": "session",
+        **row,
+    }
+    print(json.dumps(result, sort_keys=True))
+    return result
 
 
 def stage_for_run(

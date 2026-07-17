@@ -64,6 +64,41 @@ def test_run_key_is_sanitized_bounded_and_deterministic() -> None:
     assert all(character.isalnum() or character in "_-" for character in result)
 
 
+def test_validate_session_output_extracts_marker_from_stdout() -> None:
+    output = "\n".join(
+        [
+            "starting session calculation",
+            (
+                'FABRIC_LIVY_SESSION_RESULT={"app": "session", '
+                '"id_sum": 499999500000, "record_count": 1000000, '
+                '"status": "SUCCESS"}'
+            ),
+            "None",
+        ]
+    )
+
+    result = e2e_helpers.validate_session_output(output)
+
+    assert result["validated"] is True
+    assert result["kind"] == "session"
+    assert result["record_count"] == e2e_helpers.EXPECTED_COUNT
+
+
+def test_validate_session_output_rejects_missing_marker() -> None:
+    with pytest.raises(RuntimeError, match="did not contain"):
+        e2e_helpers.validate_session_output("no structured result")
+
+
+def test_validate_session_output_rejects_wrong_values() -> None:
+    output = (
+        'FABRIC_LIVY_SESSION_RESULT={"app": "session", "status": "SUCCESS", '
+        '"record_count": 1, "id_sum": 0}'
+    )
+
+    with pytest.raises(RuntimeError, match="Unexpected session result"):
+        e2e_helpers.validate_session_output(output)
+
+
 def test_onelake_client_sets_authentication_and_encodes_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
